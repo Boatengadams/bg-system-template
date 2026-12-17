@@ -31,6 +31,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final Set<String> LIMITED = Set.of(
             "/api/auth/login", "/api/auth/refresh", "/api/auth/password/forgot", "/api/auth/password/reset");
+    private static final String REFRESH = "/api/auth/refresh";
     private static final int MAX_KEYS = 10_000;
 
     private final int perMinute;
@@ -77,8 +78,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String key = request.getRemoteAddr() + "|" + canonicalPath(request);
+        // Refresh runs on every page load and needs a 256-bit secret cookie, so it gets a looser limit.
+        int limit = REFRESH.equals(canonicalPath(request)) ? perMinute * 6 : perMinute;
         Bucket bucket = buckets.computeIfAbsent(key, k -> Bucket.builder()
-                .addLimit(limit -> limit.capacity(perMinute).refillGreedy(perMinute, Duration.ofMinutes(1)))
+                .addLimit(l -> l.capacity(limit).refillGreedy(limit, Duration.ofMinutes(1)))
                 .build());
         ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
         if (probe.isConsumed()) {

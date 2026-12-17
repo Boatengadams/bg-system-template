@@ -63,4 +63,13 @@ class RateLimitFilterTest {
         assertThat(call(f, "post", "/API/auth/LOGIN", "3.3.3.3").getStatus()).isEqualTo(429);
         assertThat(call(f, "POST", "/api/auth/login;x=1", "3.3.3.3").getStatus()).isEqualTo(429);
     }
+
+    @Test
+    void refreshHasALooserLimit() throws Exception {
+        RateLimitFilter f = new RateLimitFilter(props(2));
+        for (int i = 0; i < 12; i++) {
+            assertThat(call(f, "POST", "/api/auth/refresh", "4.4.4.4").getStatus()).isEqualTo(200);
+        }
+        assertThat(call(f, "POST", "/api/auth/refresh", "4.4.4.4").getStatus()).isEqualTo(429);
+    }
 }
