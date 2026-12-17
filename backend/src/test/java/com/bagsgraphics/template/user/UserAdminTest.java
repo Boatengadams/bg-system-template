@@ -168,4 +168,41 @@ class UserAdminTest extends IntegrationTest {
         mvc.perform(get("/api/admin/roles").header("Authorization", bearer(admin)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.name=='ADMIN')].system").value(true));
     }
+
+    @Test
+    void userManagersCannotGrantOrTouchMoreAccessThanTheyHave() throws Exception {
+        String admin = adminToken();
+        String name = "USERMGR_" + UUID.randomUUID().toString().substring(0, 8).toUpperCase().replace('-', '_');
+        String roleId = JsonPath.read(mvc.perform(post("/api/admin/roles").header("Authorization", bearer(admin))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"%s\",\"permissions\":[\"users:read\",\"users:write\"]}".formatted(name)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        User mgr = newUser();
+        mvc.perform(put("/api/admin/users/" + mgr.getId()).header("Authorization", bearer(admin)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"fullName\":\"Manager\",\"enabled\":true,\"roleIds\":[\"%s\"]}".formatted(roleId)))
+                .andExpect(status().isOk());
+        String m = token(mgr.getEmail(), PASSWORD);
+
+        // Cannot make themselves ADMIN.
+        mvc.perform(put("/api/admin/users/" + mgr.getId()).header("Authorization", bearer(m)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Manager\",\"enabled\":true,\"roleIds\":[\"%s\",\"%s\"]}".formatted(roleId, roleId("ADMIN"))))
+                .andExpect(status().isForbidden());
+        // Cannot create a new ADMIN.
+        mvc.perform(post("/api/admin/users").header("Authorization", bearer(m)).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"esc-%s@example.test","fullName":"X","password":"%s","roleIds":["%s"]}
+                                """.formatted(UUID.randomUUID(), PASSWORD, roleId("ADMIN"))))
+                .andExpect(status().isForbidden());
+        // Cannot disable or edit the admin.
+        String adminId = JsonPath.read(mvc.perform(get("/api/auth/me").header("Authorization", bearer(admin)))
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(put("/api/admin/users/" + adminId).header("Authorization", bearer(m)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Administrator\",\"enabled\":false,\"roleIds\":[\"%s\"]}".formatted(roleId("ADMIN"))))
+                .andExpect(status().isForbidden());
+        // Can still manage ordinary users with roles they hold.
+        User plain = newUser();
+        mvc.perform(put("/api/admin/users/" + plain.getId()).header("Authorization", bearer(m)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Renamed\",\"enabled\":true,\"roleIds\":[\"%s\"]}".formatted(roleId("USER"))))
+                .andExpect(status().isOk());
+    }
 }

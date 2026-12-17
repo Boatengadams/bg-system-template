@@ -54,4 +54,13 @@ class RateLimitFilterTest {
         f.reset();
         assertThat(call(f, "POST", "/api/auth/login", "1.1.1.1").getStatus()).isEqualTo(200);
     }
+
+    @Test
+    void pathVariantsShareOneBucket() throws Exception {
+        RateLimitFilter f = new RateLimitFilter(props(2));
+        assertThat(call(f, "POST", "/api/auth/login", "3.3.3.3").getStatus()).isEqualTo(200);
+        assertThat(call(f, "POST", "/api/auth//login/", "3.3.3.3").getStatus()).isEqualTo(200);
+        assertThat(call(f, "post", "/API/auth/LOGIN", "3.3.3.3").getStatus()).isEqualTo(429);
+        assertThat(call(f, "POST", "/api/auth/login;x=1", "3.3.3.3").getStatus()).isEqualTo(429);
+    }
 }

@@ -81,20 +81,21 @@ public class AuthService {
         RefreshToken current = refreshTokens.findByTokenHash(Tokens.sha256(rawRefresh))
                 .orElseThrow(() -> ApiException.unauthorized("no_session", "Please sign in."));
         User user = current.getUser();
-        if (current.isRevoked()) {
+        if (current.isExpired(now) || !user.isEnabled()) {
+            refreshTokens.revokeFamily(current.getFamilyId(), now);
+            throw ApiException.unauthorized("no_session", "Please sign in.");
+        }
+        // Atomic: if two requests race with the same token, only one can revoke it; the other is treated as reuse.
+        if (current.isRevoked() || refreshTokens.revokeIfActive(current.getId(), now) == 0) {
             // A rotated token was used again: assume theft and end every session in this family.
             refreshTokens.revokeFamily(current.getFamilyId(), now);
             audit.recordAs(user.getId(), user.getEmail(), "REFRESH_TOKEN_REUSED", "user", user.getId().toString(),
                     "family=" + current.getFamilyId());
             throw ApiException.unauthorized("session_revoked", "Your session has ended. Please sign in again.");
         }
-        if (current.isExpired(now) || !user.isEnabled()) {
-            refreshTokens.revokeFamily(current.getFamilyId(), now);
-            throw ApiException.unauthorized("no_session", "Please sign in.");
-        }
         Session next = newSession(user, current.getFamilyId(), ip, userAgent);
-        RefreshToken nextToken = refreshTokens.findByTokenHash(Tokens.sha256(next.refreshToken())).orElseThrow();
-        current.revoke(now, nextToken.getId());
+        refreshTokens.findByTokenHash(Tokens.sha256(next.refreshToken()))
+                .ifPresent(t -> refreshTokens.setReplacedBy(current.getId(), t.getId()));
         return next;
     }
 

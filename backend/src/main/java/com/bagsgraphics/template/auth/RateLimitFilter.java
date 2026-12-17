@@ -47,13 +47,36 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !"POST".equals(request.getMethod()) || !LIMITED.contains(request.getRequestURI());
+        return !"POST".equalsIgnoreCase(request.getMethod()) || !LIMITED.contains(canonicalPath(request));
+    }
+
+    /**
+     * Decoded, lower-cased path with duplicate and trailing slashes removed, so variants like
+     * "/api/auth//login/" or "/API/auth/login" share one bucket. (Spring Security's firewall also
+     * rejects ";", encoded slashes and "..".)
+     */
+    static String canonicalPath(HttpServletRequest request) {
+        String path = request.getServletPath();
+        if (path == null || path.isEmpty()) {
+            path = request.getRequestURI();
+        }
+        path = java.net.URLDecoder.decode(path, java.nio.charset.StandardCharsets.UTF_8)
+                .toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("/{2,}", "/");
+        int semi = path.indexOf(';');
+        if (semi >= 0) {
+            path = path.substring(0, semi);
+        }
+        while (path.length() > 1 && path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        return path;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String key = request.getRemoteAddr() + "|" + request.getRequestURI();
+        String key = request.getRemoteAddr() + "|" + canonicalPath(request);
         Bucket bucket = buckets.computeIfAbsent(key, k -> Bucket.builder()
                 .addLimit(limit -> limit.capacity(perMinute).refillGreedy(perMinute, Duration.ofMinutes(1)))
                 .build());

@@ -54,8 +54,10 @@ public class UserService {
         if (users.existsByEmail(email)) {
             throw ApiException.conflict("email_taken", "A user with this email already exists.");
         }
+        Set<Role> newRoles = resolveRoles(req.roleIds());
+        requireCanGrant(newRoles);
         User user = new User(email, req.fullName(), passwordEncoder.encode(req.password()));
-        user.setRoles(resolveRoles(req.roleIds()));
+        user.setRoles(newRoles);
         users.save(user);
         audit.record("USER_CREATED", "user", user.getId().toString(), "roles=" + user.roleNames());
         return UserResponse.from(user);
@@ -64,11 +66,13 @@ public class UserService {
     @Transactional
     public UserResponse update(UUID id, UpdateUserRequest req) {
         User user = find(id);
+        requireCanManage(user);
         boolean self = CurrentUser.id().map(id::equals).orElse(false);
         if (self && !req.enabled()) {
             throw ApiException.badRequest("cannot_disable_self", "You cannot disable your own account.");
         }
         Set<Role> newRoles = resolveRoles(req.roleIds());
+        requireCanGrant(newRoles);
         if (self && newRoles.stream().noneMatch(r -> r.getPermissions().contains(Permissions.USERS_WRITE))) {
             throw ApiException.badRequest("cannot_remove_own_admin", "You cannot remove your own user-management access.");
         }
@@ -94,6 +98,26 @@ public class UserService {
 
     public User find(UUID id) {
         return users.findById(id).orElseThrow(() -> ApiException.notFound("User"));
+    }
+
+    /** You can only hand out roles whose permissions you already hold. */
+    private static void requireCanGrant(Set<Role> roles) {
+        roles.stream().flatMap(r -> r.getPermissions().stream())
+                .filter(p -> !CurrentUser.hasAuthority(p))
+                .findFirst()
+                .ifPresent(p -> {
+                    throw ApiException.forbidden("You cannot give a role with permissions you do not have (" + p + ").");
+                });
+    }
+
+    /** You cannot change someone who has permissions you lack (e.g. a user manager editing an admin). */
+    private static void requireCanManage(User target) {
+        target.permissions().stream()
+                .filter(p -> !CurrentUser.hasAuthority(p))
+                .findFirst()
+                .ifPresent(p -> {
+                    throw ApiException.forbidden("You cannot change a user who has more access than you.");
+                });
     }
 
     private Set<Role> resolveRoles(Set<UUID> roleIds) {

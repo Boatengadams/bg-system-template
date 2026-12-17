@@ -162,4 +162,23 @@ class AuthFlowTest extends IntegrationTest {
     void healthIsPublic() throws Exception {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk());
     }
+
+    @Test
+    void parallelRefreshesWithOneTokenLetOnlyOneThrough() throws Exception {
+        User u = newUser();
+        Cookie c = refreshCookie(login(u.getEmail(), PASSWORD));
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            var calls = java.util.stream.IntStream.range(0, 4).mapToObj(i -> pool.submit(() ->
+                    mvc.perform(post("/api/auth/refresh").cookie(c).header(AuthController.CLIENT_HEADER, "web"))
+                            .andReturn().getResponse().getStatus())).toList();
+            long ok = 0;
+            for (var f : calls) {
+                if (f.get() == 200) ok++;
+            }
+            assertThat(ok).isLessThanOrEqualTo(1);
+        } finally {
+            pool.shutdown();
+        }
+    }
 }
