@@ -1,9 +1,9 @@
-# Build
+# Build (the pnpm store cache mount makes rebuilds reuse downloaded packages)
 FROM node:24-alpine AS build
 WORKDIR /src
 RUN corepack enable
 COPY package.json pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
 
