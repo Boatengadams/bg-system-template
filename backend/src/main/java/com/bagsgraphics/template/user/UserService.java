@@ -1,0 +1,106 @@
+package com.bagsgraphics.template.user;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.data.domain.Pageable;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.bagsgraphics.template.audit.AuditService;
+import com.bagsgraphics.template.auth.RefreshTokenRepository;
+import com.bagsgraphics.template.common.ApiException;
+import com.bagsgraphics.template.common.CurrentUser;
+import com.bagsgraphics.template.common.PageResponse;
+import com.bagsgraphics.template.user.UserDtos.CreateUserRequest;
+import com.bagsgraphics.template.user.UserDtos.UpdateUserRequest;
+import com.bagsgraphics.template.user.UserDtos.UserResponse;
+
+@Service
+public class UserService {
+
+    private final UserRepository users;
+    private final RoleRepository roles;
+    private final PasswordEncoder passwordEncoder;
+    private final RefreshTokenRepository refreshTokens;
+    private final AuditService audit;
+
+    public UserService(UserRepository users, RoleRepository roles, PasswordEncoder passwordEncoder,
+                       RefreshTokenRepository refreshTokens, AuditService audit) {
+        this.users = users;
+        this.roles = roles;
+        this.passwordEncoder = passwordEncoder;
+        this.refreshTokens = refreshTokens;
+        this.audit = audit;
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<UserResponse> search(String q, Pageable pageable) {
+        String query = (q == null || q.isBlank()) ? null : q.strip();
+        return PageResponse.of(users.search(query, pageable), UserResponse::from);
+    }
+
+    @Transactional(readOnly = true)
+    public UserResponse get(UUID id) {
+        return UserResponse.from(find(id));
+    }
+
+    @Transactional
+    public UserResponse create(CreateUserRequest req) {
+        String email = User.normalizeEmail(req.email());
+        if (users.existsByEmail(email)) {
+            throw ApiException.conflict("email_taken", "A user with this email already exists.");
+        }
+        User user = new User(email, req.fullName(), passwordEncoder.encode(req.password()));
+        user.setRoles(resolveRoles(req.roleIds()));
+        users.save(user);
+        audit.record("USER_CREATED", "user", user.getId().toString(), "roles=" + user.roleNames());
+        return UserResponse.from(user);
+    }
+
+    @Transactional
+    public UserResponse update(UUID id, UpdateUserRequest req) {
+        User user = find(id);
+        boolean self = CurrentUser.id().map(id::equals).orElse(false);
+        if (self && !req.enabled()) {
+            throw ApiException.badRequest("cannot_disable_self", "You cannot disable your own account.");
+        }
+        Set<Role> newRoles = resolveRoles(req.roleIds());
+        if (self && newRoles.stream().noneMatch(r -> r.getPermissions().contains(Permissions.USERS_WRITE))) {
+            throw ApiException.badRequest("cannot_remove_own_admin", "You cannot remove your own user-management access.");
+        }
+        boolean wasEnabled = user.isEnabled();
+        user.setFullName(req.fullName());
+        user.setEnabled(req.enabled());
+        user.setRoles(newRoles);
+        if (wasEnabled && !req.enabled()) {
+            refreshTokens.revokeAllForUser(user.getId(), java.time.Instant.now());
+        }
+        audit.record("USER_UPDATED", "user", id.toString(),
+                "enabled=" + req.enabled() + ", roles=" + user.roleNames());
+        return UserResponse.from(user);
+    }
+
+    @Transactional
+    public UserResponse updateOwnName(UUID id, String fullName) {
+        User user = find(id);
+        user.setFullName(fullName);
+        audit.record("PROFILE_UPDATED", "user", id.toString(), null);
+        return UserResponse.from(user);
+    }
+
+    public User find(UUID id) {
+        return users.findById(id).orElseThrow(() -> ApiException.notFound("User"));
+    }
+
+    private Set<Role> resolveRoles(Set<UUID> roleIds) {
+        List<Role> found = roles.findAllById(roleIds);
+        if (found.size() != roleIds.size()) {
+            throw ApiException.badRequest("unknown_role", "One or more roles do not exist.");
+        }
+        return new HashSet<>(found);
+    }
+}
