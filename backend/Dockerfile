@@ -3,9 +3,11 @@ FROM eclipse-temurin:25-jdk-alpine AS build
 WORKDIR /src
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q dependency:go-offline
 COPY src src
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q package -DskipTests && cp target/*.jar app.jar
+# Retries help on slow or patchy connections; downloads stay in the cache mount for the next build.
+RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q package -DskipTests \
+      -Daether.connector.http.retryHandler.count=5 -Daether.connector.requestTimeout=120000 \
+    && cp target/*.jar app.jar
 
 # Run as a non-root user
 FROM eclipse-temurin:25-jre-alpine
