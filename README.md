@@ -11,7 +11,7 @@ It already does:
 | Audit | Append-only audit log (a database trigger blocks edits and deletes), searchable by action and person |
 | Notifications | In-app notifications with unread count, optional email copy (console in dev, SMTP in production, Mailpit to catch test mail) |
 | Files | Uploads with size limit, file type detected from the bytes (not the name), allow-list, cleaned names, server-made storage keys, owner-only access, always downloaded as attachments |
-| AI | One `AiService` (Claude via the official Java SDK, with server-side refusal fallbacks) plus a rule-based fallback that works with no key and no internet; every call logged; AI only suggests |
+| AI | One `AiService` (Claude via the official Java SDK, text and photos, with server-side refusal fallbacks) plus a rule-based fallback that works with no key and no internet; every call logged; AI only suggests |
 | Safety | Rate limit on sign-in endpoints, security headers + CSP, problem-JSON errors that never leak internals, no secrets in git |
 | UI | React + Tailwind kit built only from tokens: button, field, input, select, checkbox, table, dialog, toast, badge, card, empty/error/loading states, pagination; app shell with role-aware menu; works at 360 px |
 
